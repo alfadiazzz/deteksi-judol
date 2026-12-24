@@ -35,7 +35,12 @@ def periksa(teks: str, skor, hitung_token) -> tuple[str, list[tuple[str, float]]
     pesan = f"{putusan} (keyakinan model: {round(max(p, 1 - p) * 100)}%)"
     if hitung_token(teks) > MAKS_TOKEN:
         pesan += f"\nTeks terlalu panjang, jadi dipotong: hanya {MAKS_TOKEN} token pertama yang dibaca model."
-    return pesan, kata_berpengaruh(teks, skor)
+    kata = kata_berpengaruh(teks, skor)
+    # model yang sangat yakin membuat selisih skor terlalu kecil untuk terlihat, jadi warnanya relatif
+    puncak = max(abs(v) for _, v in kata)
+    if puncak < 0.01:
+        pesan += "\nTidak ada satu kata pun yang menentukan sendirian. Warna hanya menunjukkan urutan pengaruhnya."
+    return pesan, [(k, v / puncak if puncak else 0.0) for k, v in kata]
 
 
 def main():
@@ -70,7 +75,7 @@ def main():
         sorotan = gr.HighlightedText(label="Kata paling berpengaruh")
         gr.Markdown(
             "Merah: kata yang mendorong ke arah promosi. Ungu: kata yang mendorong ke arah bukan promosi. "
-            "Makin pekat warnanya, makin besar pengaruhnya.\n\n"
+            "Warna paling pekat adalah kata yang paling berpengaruh di komentar ini.\n\n"
             "Model bisa salah, terutama pada situs baru."
         )
         gr.Examples(CONTOH, masukan, label="Contoh")

@@ -487,6 +487,29 @@ def test_emoji_atau_teks_bercampur_tetap_dinilai(teks):
     assert periksa(teks, skor_palsu, lambda t: 4)[0].startswith("BUKAN PROMOSI JUDOL")
 
 
+def skor_bobot(bobot):
+    return lambda daftar: [0.5 + sum(bobot.get(k, 0) for k in t.split()) for t in daftar]
+
+
+@pytest.mark.parametrize("skala", [0.4, 0.001])
+def test_warna_dibagi_pengaruh_terbesar(skala):
+    skor = skor_bobot({"a": skala / 2, "b": -skala, "c": skala / 4})
+    pesan, kata = periksa("a b c", skor, lambda t: 3)
+    assert [k for k, _ in kata] == ["a", "b", "c"]
+    assert [v for _, v in kata] == pytest.approx([0.5, -1, 0.25])
+    assert ("Tidak ada satu kata pun" in pesan) == (skala < 0.01)
+
+
+@pytest.mark.parametrize("p,putusan_", [(0.9, "PROMOSI"), (0.1, "BUKAN")])
+def test_semua_pengaruh_nol(p, putusan_):
+    pesan, kata = periksa("halo bang", lambda daftar: [p] * len(daftar), lambda t: 2)
+    assert pesan.startswith(putusan_)
+    assert pesan.endswith(
+        "\nTidak ada satu kata pun yang menentukan sendirian. Warna hanya menunjukkan urutan pengaruhnya."
+    )
+    assert kata == [("halo", 0), ("bang", 0)]
+
+
 def test_teks_panjang_diberi_tahu():
     pesan, kata = periksa("gacor " * 200, skor_palsu, lambda t: len(t.split()))
     assert "dipotong" in pesan

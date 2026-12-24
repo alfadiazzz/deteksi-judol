@@ -76,7 +76,8 @@ def baca_csv(folder: str) -> pd.DataFrame:
             f"Unduh dari https://www.kaggle.com/datasets/yaemico/{slug} lalu ekstrak ke folder itu."
         )
     (satu,) = berkas
-    return pd.read_csv(satu, usecols=lambda k: k not in ("author", "author_name"))
+    # komentar "nan"/"null"/"NA" adalah teks, bukan nilai kosong
+    return pd.read_csv(satu, usecols=lambda k: k not in ("author", "author_name"), keep_default_na=False)
 
 
 def bersihkan(df: pd.DataFrame, kolom_teks: str) -> tuple[pd.DataFrame, dict]:

@@ -78,3 +78,10 @@ def test_nama_penulis_dibuang(tmp_path):
 )
 def test_situs_dikenali_dari_huruf_mirip_yang_ada_di_data(teks, situs):
     assert [s for *_, s in posisi_situs(normalisasi(teks), POLA)] == [situs]
+
+
+def test_komentar_bertuliskan_nan_atau_null_tidak_hilang(tmp_path):
+    (tmp_path / "a.csv").write_text("message,label\nnan,0\nnull,1\n,0\n", encoding="utf-8")
+    bersih, _ = bersihkan(baca_csv(str(tmp_path)), "message")
+    assert bersih.teks.tolist() == ["nan", "null"]
+    assert bersih.label.tolist() == [0, 1]

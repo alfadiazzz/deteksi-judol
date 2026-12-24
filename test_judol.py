@@ -6,6 +6,8 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
+import latih as latih_mod
+from latih import jalankan, latih_baseline, latih_indobert, samarkan
 from siapkan_data import (
     JUMLAH_LIPATAN,
     baca_csv,
@@ -181,3 +183,108 @@ def test_jumlah_jogja_bersih_setelah_tumpang_tindih(folder_mentah):
     jogja = json.loads(Path("hasil/data.json").read_text(encoding="utf-8"))["jogja"]
     assert jogja["tumpang_tindih"] == 1
     assert jogja["bersih"] == jogja["promo"] + jogja["bukan"] == 2
+
+
+@pytest.mark.parametrize("cara", ["angka", "spasi", "mirip"])
+def test_penyamaran_mengubah_setiap_situs(cara):
+    for daftar in muat_situs().values():
+        for nama in daftar:
+            assert samarkan(f"main {nama} yuk", POLA, cara) != f"main {nama} yuk"
+
+
+def test_contoh_penyamaran():
+    assert samarkan("main alexis17 yuk", POLA, "angka") == "main 4l3x1517 yuk"
+    assert samarkan("main alexis17 yuk", POLA, "spasi") == "main a l e x i s 1 7 yuk"
+    assert samarkan("mantap bang", POLA, "angka") is None
+
+
+def test_penyamaran_hanya_nama_yang_tertulis_utuh():
+    assert samarkan("alexis17! asli, sgi88", POLA, "spasi") == "a l e x i s 1 7! asli, s g i 8 8"
+    assert samarkan("alexis 17 dan sgi88", POLA, "angka") == "alexis 17 dan 59188"
+    assert samarkan("main a l e x i s", POLA, "angka") is None
+
+
+@pytest.mark.parametrize("cara", ["angka", "spasi", "mirip"])
+def test_hasil_penyamaran_tetap_setelah_normalisasi(cara):
+    for nama in (p for daftar in POLA.values() for p in daftar):
+        samar = samarkan(f"main {nama} yuk", POLA, cara)
+        assert normalisasi(samar) == samar
+
+
+@pytest.fixture
+def proyek_kecil(tmp_path, monkeypatch):
+    shutil.copy("situs.csv", tmp_path)
+    monkeypatch.chdir(tmp_path)
+    Path("data").mkdir()
+    teks = [f"main alexis17 {i}" for i in range(10)] + [f"gacor sekali {i}" for i in range(10)]
+    teks += ["nan"] + [f"halo bang {i}" for i in range(19)]
+    df = pd.DataFrame({"id": range(100, 140), "teks": teks, "label": [1] * 20 + [0] * 20})
+    df["video_id"] = [f"v{i % 10}" for i in range(40)]
+    bagi_lipatan(df, muat_situs()).to_csv("data/latih.csv", index=False)
+    pd.DataFrame({"id": [7, 8], "teks": ["nan", "main sgi88"], "label": [0, 1], "situs": ["", "sgi88"]}).to_csv(
+        "data/jogja.csv", index=False
+    )
+    return tmp_path
+
+
+def test_pelatihan_terputus_diulang(proyek_kecil):
+    def putus(*a, **k):
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        jalankan("baseline", "acak", 0, putus)
+    assert not list(Path("hasil/prediksi").glob("*.csv"))
+    assert jalankan("baseline", "acak", 0, latih_baseline).exists()
+
+
+def test_isi_berkas_prediksi(proyek_kecil):
+    latih = pd.read_csv("data/latih.csv", keep_default_na=False)
+    uji = latih[latih.lipatan_acak == 0]
+    disamarkan = uji[(uji.label == 1) & uji.teks.str.contains("alexis17")]
+
+    def pelatih(teks, label, teks_uji):
+        assert sorted(teks) == sorted(latih.teks[latih.lipatan_acak != 0]) and len(label) == len(teks)
+        assert teks_uji["polos"] == disamarkan.teks.tolist()
+        assert teks_uji["spasi"] == [samarkan(t, POLA, "spasi") for t in disamarkan.teks]
+        return {nama: [0.25] * len(t) for nama, t in teks_uji.items()}
+
+    path = jalankan("baseline", "acak", 0, pelatih)
+    assert path == Path("hasil/prediksi/baseline_acak_0.csv")
+    hasil = pd.read_csv(path)
+    assert hasil.columns.tolist() == ["set", "id", "label", "skor"]
+    assert hasil.set.unique().tolist() == ["uji", "jogja", "polos", "angka", "spasi", "mirip"]
+    per_set = {nama: d.id.tolist() for nama, d in hasil.groupby("set")}
+    assert per_set["uji"] == uji.id.tolist() and per_set["jogja"] == [7, 8]
+    assert per_set["polos"] == per_set["angka"] == per_set["spasi"] == per_set["mirip"] == disamarkan.id.tolist()
+    # lipatan yang sudah ada tidak dilatih lagi
+    assert jalankan("baseline", "acak", 0, None) == path
+    lain = pd.read_csv(jalankan("baseline", "video", 0, latih_baseline))
+    assert lain.set.unique().tolist() == ["uji"] and lain.skor.between(0, 1).all()
+
+
+def test_latih_indobert_model_kecil(tmp_path, monkeypatch):
+    import torch
+    from transformers import AutoModelForSequenceClassification, AutoTokenizer, BertConfig, BertModel, BertTokenizer
+
+    kata = ["[PAD]", "[UNK]", "[CLS]", "[SEP]", "[MASK]", "main", "gacor", "halo", "bang", "yuk"]
+    asal, simpan = tmp_path / "asal", tmp_path / "simpan"
+    torch.manual_seed(0)
+    BertModel(
+        BertConfig(
+            vocab_size=len(kata), hidden_size=16, num_hidden_layers=1, num_attention_heads=2, intermediate_size=32
+        )
+    ).save_pretrained(asal)
+    BertTokenizer(vocab={k: i for i, k in enumerate(kata)}).save_pretrained(asal)
+    monkeypatch.setattr(latih_mod, "NAMA_INDOBERT", str(asal))
+
+    teks = ["main gacor yuk", "halo bang"] * 3
+    uji = {"campur": ["halo", "main gacor " * 100, "halo bang yuk"], "sendiri": ["halo bang yuk"], "kosong": []}
+    skor = latih_indobert(teks, [1, 0] * 3, uji, simpan=simpan)
+
+    assert {n: len(s) for n, s in skor.items()} == {"campur": 3, "sendiri": 1, "kosong": 0}
+    assert ((skor["campur"] >= 0) & (skor["campur"] <= 1)).all()
+    assert skor["campur"][2] == pytest.approx(skor["sendiri"][0], abs=1e-5)
+    assert skor["campur"][0] != pytest.approx(skor["campur"][2], abs=1e-6)
+    model = AutoModelForSequenceClassification.from_pretrained(simpan).eval()
+    ulang = latih_mod.peluang(model, AutoTokenizer.from_pretrained(simpan), uji["campur"])
+    assert ulang == pytest.approx(skor["campur"], abs=1e-5)

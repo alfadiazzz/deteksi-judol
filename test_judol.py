@@ -1,8 +1,12 @@
+import os
+
 import pandas as pd
 import pytest
 
 from siapkan_data import (
+    JUMLAH_LIPATAN,
     baca_csv,
+    bagi_lipatan,
     bersihkan,
     cetakan,
     muat_situs,
@@ -85,3 +89,51 @@ def test_komentar_bertuliskan_nan_atau_null_tidak_hilang(tmp_path):
     bersih, _ = bersihkan(baca_csv(str(tmp_path)), "message")
     assert bersih.teks.tolist() == ["nan", "null"]
     assert bersih.label.tolist() == [0, 1]
+
+
+def test_label_kosong_ditolak():
+    with pytest.raises(ValueError):
+        bersihkan(pd.DataFrame({"komentar": ["a", "b"], "label": [0, ""]}), "komentar")
+
+
+def test_bagi_lipatan():
+    # alexis17-sgi88 dan sgi88-dora77 muncul bersama, jadi ketiganya satu kelompok
+    gabungan = ["alexis17 sgi88", "sgi88 dora77"] + [f"{s} {i}" for s in ("alexis17", "dora77") for i in range(10)]
+    teks = gabungan + [f"weton88 {i}" for i in range(10)] + [f"halo {i}" for i in range(50)]
+    df = pd.DataFrame({"teks": teks, "label": [1] * 32 + [0] * 50, "video_id": [f"v{i % 11}" for i in range(82)]})
+    hasil = bagi_lipatan(df, POLA)
+    assert hasil.situs[0] == "alexis17|sgi88" and hasil.situs.iloc[-1] == ""
+    assert hasil.lipatan_situs[: len(gabungan)].nunique() == 1
+    assert (hasil.groupby("video_id").lipatan_video.nunique() == 1).all()
+    for kolom in ("lipatan_acak", "lipatan_video", "lipatan_situs"):
+        assert set(hasil[kolom]) == set(range(JUMLAH_LIPATAN)), kolom
+    pd.testing.assert_frame_equal(hasil, bagi_lipatan(df, POLA))
+    assert "situs" not in df
+
+
+def _baca_hasil(path):
+    if not os.path.exists(path):
+        pytest.skip(f"{path} belum ada, jalankan siapkan_data.py")
+    return pd.read_csv(path, keep_default_na=False)
+
+
+@pytest.fixture
+def latih():
+    return _baca_hasil("data/latih.csv")
+
+
+@pytest.fixture
+def jogja():
+    return _baca_hasil("data/jogja.csv")
+
+
+def test_tidak_ada_kebocoran(latih, jogja):
+    assert latih.teks.is_unique
+    assert not set(latih.teks) & set(jogja.teks)
+    assert (latih.groupby("video_id").lipatan_video.nunique() == 1).all()
+    per_situs = latih[latih.situs != ""].assign(s=lambda d: d.situs.str.split("|")).explode("s")
+    assert (per_situs.groupby("s").lipatan_situs.nunique() == 1).all()
+
+
+def test_nama_penulis_tidak_tersimpan(latih, jogja):
+    assert not {"author", "author_name"} & (set(latih) | set(jogja))

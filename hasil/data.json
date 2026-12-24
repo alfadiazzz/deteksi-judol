@@ -1,0 +1,19 @@
+{
+  "latih": {
+    "awal": 10230,
+    "konflik": 1,
+    "duplikat": 1294,
+    "bersih": 8934,
+    "promo": 2918,
+    "bukan": 6016
+  },
+  "jogja": {
+    "awal": 6350,
+    "konflik": 0,
+    "duplikat": 3654,
+    "bersih": 2696,
+    "tumpang_tindih": 4,
+    "promo": 36,
+    "bukan": 2656
+  }
+}

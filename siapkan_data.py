@@ -1,11 +1,15 @@
-"""Membersihkan data komentar dan mengenali nama situs judi."""
+"""Membersihkan data komentar, mengenali nama situs judi, dan membagi lipatan."""
 
 import glob
+import json
 import os
 import re
 import unicodedata
 
 import pandas as pd
+from sklearn.model_selection import StratifiedGroupKFold, StratifiedKFold
+
+JUMLAH_LIPATAN = 5
 
 # huruf aksara lain yang mirip Latin dan tidak dipulihkan NFKC
 MIRIP = dict(zip("λаеорсхіѕυρя" "αάοβκτвмпцԁԝᗩᗷᗯᑎᑭᑌᒪꮤꭵꀤل", "aaeopcxisupr" "aaobktbmnudwabwnpulwiil"))
@@ -82,7 +86,7 @@ def baca_csv(folder: str) -> pd.DataFrame:
 
 def bersihkan(df: pd.DataFrame, kolom_teks: str) -> tuple[pd.DataFrame, dict]:
     hasil = pd.DataFrame(
-        {"id": df.index, "teks": df[kolom_teks].fillna("").astype(str).map(normalisasi), "label": df["label"]}
+        {"id": df.index, "teks": df[kolom_teks].fillna("").astype(str).map(normalisasi), "label": df["label"].astype(int)}
     )
     if "video_id" in df:
         hasil["video_id"] = df["video_id"]
@@ -98,3 +102,71 @@ def bersihkan(df: pd.DataFrame, kolom_teks: str) -> tuple[pd.DataFrame, dict]:
         "bersih": len(bersih),
     }
     return bersih, jumlah
+
+
+def kolom_situs(teks: pd.Series, pola: dict[str, list[str]]) -> pd.Series:
+    return teks.map(lambda t: "|".join(sorted({s for *_, s in posisi_situs(t, pola)})))
+
+
+def bagi_lipatan(df: pd.DataFrame, pola: dict[str, list[str]]) -> pd.DataFrame:
+    """Nilai lipatan_* = nomor putaran saat baris itu menjadi data uji."""
+    df = df.assign(situs=kolom_situs(df.teks, pola))
+    daftar_situs = [s.split("|") if s else [] for s in df.situs]
+
+    induk = {}
+
+    def akar(s):
+        while induk.setdefault(s, s) != s:
+            s = induk[s]
+        return s
+
+    for daftar in daftar_situs:
+        for s in daftar[1:]:
+            induk[akar(s)] = akar(daftar[0])
+    # baris tanpa nama menjadi kelompok sendiri
+    kelompok_situs = [akar(d[0]) if d else f"#{i}" for i, d in enumerate(daftar_situs)]
+
+    for kolom, pembagi, kelompok in (
+        ("lipatan_acak", StratifiedKFold, None),
+        ("lipatan_video", StratifiedGroupKFold, df.video_id),
+        ("lipatan_situs", StratifiedGroupKFold, kelompok_situs),
+    ):
+        df[kolom] = -1
+        lipatan = pembagi(JUMLAH_LIPATAN, shuffle=True, random_state=42).split(df, df.label, kelompok)
+        for nomor, (_, uji) in enumerate(lipatan):
+            df.iloc[uji, df.columns.get_loc(kolom)] = nomor
+    return df
+
+
+def _hitung_label(df: pd.DataFrame) -> dict:
+    return {"promo": int((df.label == 1).sum()), "bukan": int((df.label == 0).sum())}
+
+
+def main():
+    pola = muat_situs()
+    latih, jumlah_latih = bersihkan(baca_csv("data/judionline"), "komentar")
+    jogja, jumlah_jogja = bersihkan(baca_csv("data/jogja"), "message")
+    tumpang = jogja.teks.isin(latih.teks)
+    jogja = jogja.loc[~tumpang, ["id", "teks", "label"]]
+    jogja = jogja.assign(situs=kolom_situs(jogja.teks, pola))
+    latih = bagi_lipatan(latih, pola)
+    latih.to_csv("data/latih.csv", index=False)
+    jogja.to_csv("data/jogja.csv", index=False)
+
+    # sudah mungkin berisi label buatan tangan
+    if not os.path.exists("data/cek_label.csv"):
+        contoh = latih.groupby("label").sample(50, random_state=42).sample(frac=1, random_state=42)
+        contoh[["id", "teks"]].assign(label_manual="").to_csv("data/cek_label.csv", index=False)
+
+    ringkasan = {
+        "latih": jumlah_latih | _hitung_label(latih),
+        "jogja": jumlah_jogja | {"tumpang_tindih": int(tumpang.sum())} | _hitung_label(jogja),
+    }
+    os.makedirs("hasil", exist_ok=True)
+    with open("hasil/data.json", "w", encoding="utf-8") as f:
+        json.dump(ringkasan, f, indent=2)
+    print(json.dumps(ringkasan, indent=2))
+
+
+if __name__ == "__main__":
+    main()

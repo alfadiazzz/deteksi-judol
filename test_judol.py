@@ -1,8 +1,6 @@
 import json
 import os
-import pickle
 import shutil
-from collections import OrderedDict
 from pathlib import Path
 
 import pandas as pd
@@ -74,6 +72,14 @@ def test_file_kaggle_belum_ada(tmp_path, folder, slug):
     with pytest.raises(FileNotFoundError, match=f"kaggle.com/datasets/yaemico/{slug}") as e:
         baca_csv(str(tmp_path / folder))
     assert folder in str(e.value)
+
+
+def test_lebih_dari_satu_csv_ditolak(tmp_path):
+    for nama in ("a.csv", "b.csv"):
+        (tmp_path / nama).write_text("komentar,label\nhalo,0\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="2 CSV") as e:
+        baca_csv(str(tmp_path))
+    assert str(tmp_path) in str(e.value)
 
 
 def test_nama_penulis_dibuang(tmp_path):
@@ -305,6 +311,15 @@ def test_latih_indobert_model_kecil(tmp_path, monkeypatch):
     assert ulang == pytest.approx(skor["campur"], abs=1e-5)
 
 
+@pytest.mark.parametrize("cuda, mps, alat", [(True, True, "cuda"), (False, True, "mps"), (False, False, "cpu")])
+def test_pilih_alat(monkeypatch, cuda, mps, alat):
+    import torch
+
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: cuda)
+    monkeypatch.setattr(torch.backends.mps, "is_available", lambda: mps)
+    assert latih_mod.pilih_alat() == alat
+
+
 def test_putusan():
     assert [putusan(x) for x in (4.9, 5, 15, 15.1)] == ["pola", "campuran", "campuran", "nama"]
     # 0.90 - 0.75 dalam poin adalah 15.000000000000002
@@ -387,73 +402,6 @@ def test_ringkas_menolak_lipatan_yang_kurang(proyek_nilai):
         ringkas()
 
 
-class Jahat:
-    def __reduce__(self):
-        return os.system, ("touch terjalankan",)
-
-
-@pytest.mark.parametrize("letak", ["pembuka", "isi"])
-def test_pemuat_terbatas_menolak_rujukan_lain(tmp_path, monkeypatch, letak):
-    import torch
-
-    monkeypatch.chdir(tmp_path)
-    if letak == "pembuka":
-        # format lama membaca beberapa pickle pembuka lewat pickle_module.load
-        Path("a.bin").write_bytes(pickle.dumps(Jahat(), protocol=2))
-    else:
-        torch.save({"a": Jahat()}, "a.bin", _use_new_zipfile_serialization=False)
-    with pytest.raises(pickle.UnpicklingError, match="system"):
-        latih_mod.muat_aman("a.bin")
-    assert not Path("terjalankan").exists()
-
-
-def test_pemuat_terbatas_membaca_format_lama(tmp_path):
-    import torch
-
-    asal = OrderedDict(a=torch.arange(6.0).reshape(2, 3), b=torch.ones(4))
-    torch.save(asal, tmp_path / "a.bin", _use_new_zipfile_serialization=False)
-    hasil = latih_mod.muat_aman(tmp_path / "a.bin")
-    assert hasil.keys() == asal.keys() and all(torch.equal(hasil[k], asal[k]) for k in asal)
-
-
-@pytest.mark.parametrize("rusak", [None, "kurang", "lebih"])
-def test_model_awal_mengubah_checkpoint_sekali(tmp_path, monkeypatch, rusak):
-    import huggingface_hub
-    import torch
-    from transformers import AutoModel, AutoTokenizer, BertConfig, BertModel, BertTokenizer
-
-    sumber = tmp_path / "sumber"
-    bert = BertModel(
-        BertConfig(vocab_size=6, hidden_size=16, num_hidden_layers=1, num_attention_heads=2, intermediate_size=32, num_labels=5)
-    )
-    bert.config.save_pretrained(sumber)
-    BertTokenizer(vocab={k: i for i, k in enumerate(["[PAD]", "[UNK]", "[CLS]", "[SEP]", "[MASK]", "halo"])}).save_pretrained(sumber)
-    bobot = bert.state_dict()
-    if rusak == "kurang":
-        del bobot["pooler.dense.weight"]
-    if rusak == "lebih":
-        bobot["cls.lain"] = torch.ones(1)
-    torch.save(bobot, sumber / "pytorch_model.bin", _use_new_zipfile_serialization=False)
-
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(latih_mod, "NAMA_INDOBERT", "tidak/ada")
-    monkeypatch.setattr(huggingface_hub, "snapshot_download", lambda *a, **k: str(sumber))
-
-    if rusak:
-        with pytest.raises(RuntimeError, match="pooler.dense.weight|cls.lain"):
-            latih_mod.model_awal()
-        assert not Path("model/awal").exists()
-        return
-    assert latih_mod.model_awal() == str(Path("model/awal"))
-    model = AutoModel.from_pretrained("model/awal")
-    assert model.config.num_labels == 2
-    assert all(torch.equal(model.state_dict()[k], v) for k, v in bobot.items())
-    assert AutoTokenizer.from_pretrained("model/awal")("halo").input_ids == [2, 5, 3]
-    assert Path("model/awal/model.safetensors").exists()
-    monkeypatch.setattr(huggingface_hub, "snapshot_download", None)
-    assert latih_mod.model_awal() == str(Path("model/awal"))
-
-
 def skor_palsu(daftar):
     return [0.9 if "gacor" in t else 0.1 for t in daftar]
 
@@ -528,7 +476,5 @@ def test_contoh_demo_tanpa_nama_situs():
 
 def test_demo_tanpa_model(tmp_path, monkeypatch):
     monkeypatch.setattr(demo, "FOLDER_MODEL", tmp_path)
-    (tmp_path / "awal").mkdir()
-    (tmp_path / "awal" / "config.json").write_text("{}")
     with pytest.raises(SystemExit, match="python latih.py akhir"):
         demo.main()

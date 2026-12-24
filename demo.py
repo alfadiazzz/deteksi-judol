@@ -3,7 +3,7 @@
 import unicodedata
 from pathlib import Path
 
-from latih import MAKS_TOKEN, peluang
+from latih import MAKS_TOKEN, peluang, pilih_alat
 from siapkan_data import normalisasi
 
 FOLDER_MODEL = Path(__file__).parent / "model"
@@ -44,17 +44,14 @@ def periksa(teks: str, skor, hitung_token) -> tuple[str, list[tuple[str, float]]
 
 
 def main():
-    # model/awal selalu ada, jadi yang dicek config.json hasil latihan akhir
     if not (FOLDER_MODEL / "config.json").exists():
         raise SystemExit(f"Model belum ada di {FOLDER_MODEL}. Jalankan dulu: python latih.py akhir")
 
     import gradio as gr
-    import torch
     from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
-    alat = "mps" if torch.backends.mps.is_available() else "cpu"
     tokenizer = AutoTokenizer.from_pretrained(FOLDER_MODEL)
-    model = AutoModelForSequenceClassification.from_pretrained(FOLDER_MODEL).to(alat)
+    model = AutoModelForSequenceClassification.from_pretrained(FOLDER_MODEL).to(pilih_alat())
 
     def jalankan(teks):
         return periksa(

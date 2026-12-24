@@ -79,9 +79,10 @@ def baca_csv(folder: str) -> pd.DataFrame:
             f"Tidak ada CSV di folder {folder}. "
             f"Unduh dari https://www.kaggle.com/datasets/yaemico/{slug} lalu ekstrak ke folder itu."
         )
-    (satu,) = berkas
+    if len(berkas) > 1:
+        raise ValueError(f"Ada {len(berkas)} CSV di folder {folder}, sisakan satu saja.")
     # komentar "nan"/"null"/"NA" adalah teks, bukan nilai kosong
-    return pd.read_csv(satu, usecols=lambda k: k not in ("author", "author_name"), keep_default_na=False)
+    return pd.read_csv(berkas[0], usecols=lambda k: k not in ("author", "author_name"), keep_default_na=False)
 
 
 def bersihkan(df: pd.DataFrame, kolom_teks: str) -> tuple[pd.DataFrame, dict]:

@@ -5,15 +5,10 @@ from pathlib import Path
 import pandas as pd
 from sklearn.metrics import f1_score, precision_score, recall_score
 
-from latih import UJIAN
+from latih import UJIAN, _baca
 from siapkan_data import JUMLAH_LIPATAN, cetakan, muat_situs
 
 MIN_PROMO_PER_SITUS = 10
-
-
-def _baca(path) -> pd.DataFrame:
-    # ada komentar yang isinya "nan"
-    return pd.read_csv(path, keep_default_na=False)
 
 
 def putusan(turun: float) -> str:

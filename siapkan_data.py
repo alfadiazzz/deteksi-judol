@@ -12,7 +12,7 @@ from sklearn.model_selection import StratifiedGroupKFold, StratifiedKFold
 JUMLAH_LIPATAN = 5
 
 # huruf aksara lain yang mirip Latin dan tidak dipulihkan NFKC
-MIRIP = dict(zip("λаеорсхіѕυρя" "αάοβκτвмпцԁԝᗩᗷᗯᑎᑭᑌᒪꮤꭵꀤل", "aaeopcxisupr" "aaobktbmnudwabwnpulwiil"))
+MIRIP = dict(zip("λаеорсхіѕυρя" "αάοβκτвмпцԁԝᗩᗷᗯᑎᑭᑌᒪꮤꭵꀤل@!", "aaeopcxisupr" "aaobktbmnudwabwnpulwiilai"))
 # ü, ø, ᴜ, 🅼 dan sejenisnya: huruf Latinnya tertulis di nama Unicode-nya
 NAMA_LATIN = re.compile(r"LATIN (?:SMALL |CAPITAL )?LETTER (?:SMALL CAPITAL )?([A-Z])(?: WITH .+)?$")
 
@@ -149,6 +149,7 @@ def main():
     tumpang = jogja.teks.isin(latih.teks)
     jogja = jogja.loc[~tumpang, ["id", "teks", "label"]]
     jogja = jogja.assign(situs=kolom_situs(jogja.teks, pola))
+    jumlah_jogja["bersih"] = len(jogja)
     latih = bagi_lipatan(latih, pola)
     latih.to_csv("data/latih.csv", index=False)
     jogja.to_csv("data/jogja.csv", index=False)

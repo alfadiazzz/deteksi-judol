@@ -1,4 +1,7 @@
+import json
 import os
+import shutil
+from pathlib import Path
 
 import pandas as pd
 import pytest
@@ -9,6 +12,7 @@ from siapkan_data import (
     bagi_lipatan,
     bersihkan,
     cetakan,
+    main,
     muat_situs,
     normalisasi,
     posisi_situs,
@@ -137,3 +141,43 @@ def test_tidak_ada_kebocoran(latih, jogja):
 
 def test_nama_penulis_tidak_tersimpan(latih, jogja):
     assert not {"author", "author_name"} & (set(latih) | set(jogja))
+
+
+@pytest.mark.parametrize("teks", ["m@ndalika77", "mandal!ka77"])
+def test_tanda_baca_pengganti_huruf(teks):
+    assert [s for *_, s in posisi_situs(teks, POLA)] == ["mandalika77"]
+    assert sensor(f"main {teks} yuk", POLA) == "main m*** yuk"
+
+
+def test_tanda_seru_di_akhir_tidak_ikut_nama():
+    assert sensor("main alexis17! yuk", POLA) == "main a***! yuk"
+
+
+@pytest.fixture
+def folder_mentah(tmp_path, monkeypatch):
+    shutil.copy("situs.csv", tmp_path)
+    monkeypatch.chdir(tmp_path)
+    Path("data/judionline").mkdir(parents=True)
+    Path("data/jogja").mkdir()
+    pd.DataFrame(
+        {
+            "komentar": [f"halo {i}" for i in range(20)],
+            "label": [0, 1] * 10,
+            "video_id": [f"v{i // 2}" for i in range(20)],
+        }
+    ).to_csv("data/judionline/a.csv", index=False)
+    pd.DataFrame({"message": ["halo 0", "pagi", "siang"], "label": [0, 0, 1]}).to_csv("data/jogja/b.csv", index=False)
+
+
+def test_main_tidak_menimpa_cek_label(folder_mentah):
+    Path("data/cek_label.csv").write_text("label buatan tangan\n", encoding="utf-8")
+    main()
+    assert Path("data/cek_label.csv").read_text(encoding="utf-8") == "label buatan tangan\n"
+
+
+def test_jumlah_jogja_bersih_setelah_tumpang_tindih(folder_mentah):
+    Path("data/cek_label.csv").write_text("", encoding="utf-8")
+    main()
+    jogja = json.loads(Path("hasil/data.json").read_text(encoding="utf-8"))["jogja"]
+    assert jogja["tumpang_tindih"] == 1
+    assert jogja["bersih"] == jogja["promo"] + jogja["bukan"] == 2

@@ -1,6 +1,8 @@
 import json
 import os
+import pickle
 import shutil
+from collections import OrderedDict
 from pathlib import Path
 
 import pandas as pd
@@ -381,3 +383,70 @@ def test_ringkas_menolak_lipatan_yang_kurang(proyek_nilai):
     Path("hasil/prediksi/baseline_situs_3.csv").unlink()
     with pytest.raises(ValueError, match="baseline_situs_3"):
         ringkas()
+
+
+class Jahat:
+    def __reduce__(self):
+        return os.system, ("touch terjalankan",)
+
+
+@pytest.mark.parametrize("letak", ["pembuka", "isi"])
+def test_pemuat_terbatas_menolak_rujukan_lain(tmp_path, monkeypatch, letak):
+    import torch
+
+    monkeypatch.chdir(tmp_path)
+    if letak == "pembuka":
+        # format lama membaca beberapa pickle pembuka lewat pickle_module.load
+        Path("a.bin").write_bytes(pickle.dumps(Jahat(), protocol=2))
+    else:
+        torch.save({"a": Jahat()}, "a.bin", _use_new_zipfile_serialization=False)
+    with pytest.raises(pickle.UnpicklingError, match="system"):
+        latih_mod.muat_aman("a.bin")
+    assert not Path("terjalankan").exists()
+
+
+def test_pemuat_terbatas_membaca_format_lama(tmp_path):
+    import torch
+
+    asal = OrderedDict(a=torch.arange(6.0).reshape(2, 3), b=torch.ones(4))
+    torch.save(asal, tmp_path / "a.bin", _use_new_zipfile_serialization=False)
+    hasil = latih_mod.muat_aman(tmp_path / "a.bin")
+    assert hasil.keys() == asal.keys() and all(torch.equal(hasil[k], asal[k]) for k in asal)
+
+
+@pytest.mark.parametrize("rusak", [None, "kurang", "lebih"])
+def test_model_awal_mengubah_checkpoint_sekali(tmp_path, monkeypatch, rusak):
+    import huggingface_hub
+    import torch
+    from transformers import AutoModel, AutoTokenizer, BertConfig, BertModel, BertTokenizer
+
+    sumber = tmp_path / "sumber"
+    bert = BertModel(
+        BertConfig(vocab_size=6, hidden_size=16, num_hidden_layers=1, num_attention_heads=2, intermediate_size=32, num_labels=5)
+    )
+    bert.config.save_pretrained(sumber)
+    BertTokenizer(vocab={k: i for i, k in enumerate(["[PAD]", "[UNK]", "[CLS]", "[SEP]", "[MASK]", "halo"])}).save_pretrained(sumber)
+    bobot = bert.state_dict()
+    if rusak == "kurang":
+        del bobot["pooler.dense.weight"]
+    if rusak == "lebih":
+        bobot["cls.lain"] = torch.ones(1)
+    torch.save(bobot, sumber / "pytorch_model.bin", _use_new_zipfile_serialization=False)
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(latih_mod, "NAMA_INDOBERT", "tidak/ada")
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", lambda *a, **k: str(sumber))
+
+    if rusak:
+        with pytest.raises(RuntimeError, match="pooler.dense.weight|cls.lain"):
+            latih_mod.model_awal()
+        assert not Path("model/awal").exists()
+        return
+    assert latih_mod.model_awal() == str(Path("model/awal"))
+    model = AutoModel.from_pretrained("model/awal")
+    assert model.config.num_labels == 2
+    assert all(torch.equal(model.state_dict()[k], v) for k, v in bobot.items())
+    assert AutoTokenizer.from_pretrained("model/awal")("halo").input_ids == [2, 5, 3]
+    assert Path("model/awal/model.safetensors").exists()
+    monkeypatch.setattr(huggingface_hub, "snapshot_download", None)
+    assert latih_mod.model_awal() == str(Path("model/awal"))

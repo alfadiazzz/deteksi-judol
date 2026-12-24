@@ -2,7 +2,9 @@
 
 import argparse
 import os
+import pickle
 import time
+import types
 from pathlib import Path
 
 import numpy as np
@@ -13,6 +15,13 @@ from sklearn.linear_model import LogisticRegression
 from siapkan_data import JUMLAH_LIPATAN, muat_situs, posisi_situs
 
 NAMA_INDOBERT = "indobenchmark/indobert-base-p1"
+REVISI = "c2cd0b51ddce6580eb35263b39b0a1e5fb0a39e2"
+# satu-satunya rujukan di pytorch_model.bin pada revisi itu
+RUJUKAN_BOLEH = {
+    ("collections", "OrderedDict"),
+    ("torch._utils", "_rebuild_tensor_v2"),
+    ("torch", "FloatStorage"),
+}
 BATCH = 32
 MAKS_TOKEN = 128
 EPOCH = 3
@@ -42,6 +51,58 @@ def latih_baseline(teks, label, uji: dict[str, list[str]]) -> dict[str, np.ndarr
     return {n: model.predict_proba(vektor.transform(t))[:, 1] if t else np.empty(0) for n, t in uji.items()}
 
 
+class _Unpickler(pickle.Unpickler):
+    def find_class(self, modul, nama):
+        if (modul, nama) not in RUJUKAN_BOLEH:
+            raise pickle.UnpicklingError(f"rujukan ditolak: {modul}.{nama}")
+        return super().find_class(modul, nama)
+
+
+def muat_aman(path) -> dict:
+    """Membaca checkpoint pickle lama tanpa bisa menjalankan kode di dalamnya."""
+    import torch
+
+    # load juga harus dibatasi: torch memakainya untuk pickle pembuka format lama
+    terbatas = types.SimpleNamespace(
+        __name__="pickle_terbatas", Unpickler=_Unpickler, load=lambda f, **k: _Unpickler(f, **k).load()
+    )
+    return torch.load(path, map_location="cpu", weights_only=False, pickle_module=terbatas)
+
+
+def model_awal() -> str:
+    """Folder IndoBERT awal; checkpoint pickle diubah ke safetensors satu kali."""
+    if os.path.isdir(NAMA_INDOBERT):
+        return NAMA_INDOBERT
+    tujuan = Path("model/awal")
+    if tujuan.exists():
+        return str(tujuan)
+
+    from huggingface_hub import snapshot_download
+    from transformers import AutoConfig, AutoModel, AutoTokenizer
+
+    asal = Path(
+        snapshot_download(
+            NAMA_INDOBERT,
+            revision=REVISI,
+            allow_patterns=["config.json", "vocab.txt", "tokenizer_config.json", "special_tokens_map.json", "pytorch_model.bin"],
+        )
+    )
+    config = AutoConfig.from_pretrained(asal)
+    config.num_labels = 2
+    model = AutoModel.from_config(config)
+    kurang, lebih = model.load_state_dict(muat_aman(asal / "pytorch_model.bin"), strict=False)
+    lebih = [k for k in lebih if not k.endswith("position_ids")]
+    if kurang or lebih:
+        raise RuntimeError(f"bobot tidak cocok, kurang: {kurang}, lebih: {lebih}")
+
+    # ganti nama di akhir agar konversi yang terputus tidak dianggap selesai
+    sementara = tujuan.with_suffix(".tmp")
+    model.save_pretrained(sementara)
+    AutoTokenizer.from_pretrained(asal).save_pretrained(sementara)
+    os.replace(sementara, tujuan)
+    return str(tujuan)
+
+
 def _token(tokenizer, teks, alat):
     return tokenizer(teks, padding=True, truncation=True, max_length=MAKS_TOKEN, return_tensors="pt").to(alat)
 
@@ -63,12 +124,14 @@ def latih_indobert(teks, label, uji: dict[str, list[str]], simpan: Path | None =
     import torch
     from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
+    # sebelum seed: konversi pertama ikut memakai angka acak
+    asal = model_awal()
     mulai = time.time()
     # sebelum memuat model: lapisan klasifikasinya diisi acak
     torch.manual_seed(42)
     alat = "mps" if torch.backends.mps.is_available() else "cpu"
-    tokenizer = AutoTokenizer.from_pretrained(NAMA_INDOBERT)
-    model = AutoModelForSequenceClassification.from_pretrained(NAMA_INDOBERT, num_labels=2).to(alat)
+    tokenizer = AutoTokenizer.from_pretrained(asal)
+    model = AutoModelForSequenceClassification.from_pretrained(asal, num_labels=2).to(alat)
     pengoptimal = torch.optim.AdamW(model.parameters(), lr=2e-5)
     teks, label = list(teks), torch.tensor(list(label), device=alat)
 

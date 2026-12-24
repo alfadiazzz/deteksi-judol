@@ -467,7 +467,12 @@ def test_kata_tunggal_tidak_menilai_teks_kosong():
         assert all(daftar)
         return skor_palsu(daftar)
 
-    assert kata_berpengaruh("gacor", skor) == [("gacor", 0.9)]
+    assert kata_berpengaruh("gacor", skor) == [("gacor", pytest.approx(0.4))]
+
+
+@pytest.mark.parametrize("p,warna", [(0.9, 1), (0.0003, -1), (0.5, 0)])
+def test_warna_kata_tunggal(p, warna):
+    assert periksa("halo", lambda daftar: [p] * len(daftar), lambda t: 1)[1] == [("halo", warna)]
 
 
 @pytest.mark.parametrize("teks", ["", "   ", "\u200b", "\u3164", "\u115f", "\u2800", "\u034f", "\ufe0f", "\x00"])

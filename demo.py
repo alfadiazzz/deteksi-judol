@@ -19,8 +19,8 @@ def kata_berpengaruh(teks: str, skor) -> list[tuple[str, float]]:
     # tiap kata minimal satu token, jadi kata ke-129 dan seterusnya tidak pernah sampai ke model
     kata = teks.split()[:MAKS_TOKEN]
     if len(kata) == 1:
-        # tanpa kata itu tidak ada teks yang bisa dinilai
-        return [(kata[0], skor(kata)[0])]
+        # tidak ada teks tersisa sebagai pembanding, jadi dibandingkan dengan ambang keputusan 0,5
+        return [(kata[0], skor(kata)[0] - 0.5)]
     awal, *tanpa = skor([" ".join(kata)] + [" ".join(kata[:i] + kata[i + 1 :]) for i in range(len(kata))])
     return [(k, awal - s) for k, s in zip(kata, tanpa)]
 

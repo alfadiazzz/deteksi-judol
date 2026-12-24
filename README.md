@@ -80,6 +80,7 @@ Kalau contoh kesalahan berubah setelah model dilatih ulang, bagian 8 berhenti da
 
 | Bahan | Lisensi |
 |---|---|
+| Kode project ini | [MIT](LICENSE) |
 | Dataset [Judi Online](https://www.kaggle.com/datasets/yaemico/judionline) | Apache 2.0 |
 | Dataset [Deteksi Judi Online](https://www.kaggle.com/datasets/yaemico/deteksi-judi-online) | CC BY 4.0 |
 | Model [indobenchmark/indobert-base-p1](https://huggingface.co/indobenchmark/indobert-base-p1) | MIT |

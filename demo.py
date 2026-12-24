@@ -1,5 +1,6 @@
 """Demo lokal: cek apakah sebuah komentar mempromosikan judi online."""
 
+import unicodedata
 from pathlib import Path
 
 from latih import MAKS_TOKEN, peluang
@@ -26,7 +27,8 @@ def kata_berpengaruh(teks: str, skor) -> list[tuple[str, float]]:
 
 def periksa(teks: str, skor, hitung_token) -> tuple[str, list[tuple[str, float]]]:
     teks = normalisasi(teks)
-    if not teks:
+    # normalisasi menyisakan karakter yang tampak kosong (pengisi Hangul, braille kosong, kontrol)
+    if not any(unicodedata.category(h)[0] in "LNPS" and h not in "\u115f\u1160\u3164\uffa0\u2800" for h in teks):
         return "Tulis komentar dulu.", []
     p = skor([teks])[0]
     putusan = "PROMOSI JUDOL" if p >= 0.5 else "BUKAN PROMOSI JUDOL"

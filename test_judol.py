@@ -470,7 +470,7 @@ def test_kata_tunggal_tidak_menilai_teks_kosong():
     assert kata_berpengaruh("gacor", skor) == [("gacor", 0.9)]
 
 
-@pytest.mark.parametrize("teks", ["", "   ", "\u200b"])
+@pytest.mark.parametrize("teks", ["", "   ", "\u200b", "\u3164", "\u115f", "\u2800", "\u034f", "\ufe0f", "\x00"])
 def test_masukan_kosong(teks):
     assert periksa(teks, skor_palsu, len) == ("Tulis komentar dulu.", [])
 
@@ -480,6 +480,11 @@ def test_putusan_demo(teks, putusan_):
     pesan, kata = periksa(teks, skor_palsu, lambda t: 4)
     assert pesan.startswith(putusan_) and "90%" in pesan and "dipotong" not in pesan
     assert [k for k, _ in kata] == normalisasi(teks).split()
+
+
+@pytest.mark.parametrize("teks", ["\U0001f525", "halo\u3164bang", "halo \u2800 bang \ufe0f"])
+def test_emoji_atau_teks_bercampur_tetap_dinilai(teks):
+    assert periksa(teks, skor_palsu, lambda t: 4)[0].startswith("BUKAN PROMOSI JUDOL")
 
 
 def test_teks_panjang_diberi_tahu():

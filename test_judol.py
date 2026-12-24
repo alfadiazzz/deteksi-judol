@@ -8,7 +8,9 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
+import demo
 import latih as latih_mod
+from demo import kata_berpengaruh, periksa
 from latih import jalankan, latih_baseline, latih_indobert, samarkan
 from nilai import kecocokan_label, putusan, ringkas
 from siapkan_data import (
@@ -450,3 +452,50 @@ def test_model_awal_mengubah_checkpoint_sekali(tmp_path, monkeypatch, rusak):
     assert Path("model/awal/model.safetensors").exists()
     monkeypatch.setattr(huggingface_hub, "snapshot_download", None)
     assert latih_mod.model_awal() == str(Path("model/awal"))
+
+
+def skor_palsu(daftar):
+    return [0.9 if "gacor" in t else 0.1 for t in daftar]
+
+
+def test_kata_berpengaruh():
+    assert max(kata_berpengaruh("situs gacor banget", skor_palsu), key=lambda x: x[1])[0] == "gacor"
+
+
+def test_kata_tunggal_tidak_menilai_teks_kosong():
+    def skor(daftar):
+        assert all(daftar)
+        return skor_palsu(daftar)
+
+    assert kata_berpengaruh("gacor", skor) == [("gacor", 0.9)]
+
+
+@pytest.mark.parametrize("teks", ["", "   ", "\u200b"])
+def test_masukan_kosong(teks):
+    assert periksa(teks, skor_palsu, len) == ("Tulis komentar dulu.", [])
+
+
+@pytest.mark.parametrize("teks,putusan_", [("Situs GA\u200bCOR", "PROMOSI JUDOL"), ("halo bang", "BUKAN PROMOSI JUDOL")])
+def test_putusan_demo(teks, putusan_):
+    pesan, kata = periksa(teks, skor_palsu, lambda t: 4)
+    assert pesan.startswith(putusan_) and "90%" in pesan and "dipotong" not in pesan
+    assert [k for k, _ in kata] == normalisasi(teks).split()
+
+
+def test_teks_panjang_diberi_tahu():
+    pesan, kata = periksa("gacor " * 200, skor_palsu, lambda t: len(t.split()))
+    assert "dipotong" in pesan
+    # kata di luar jendela model tidak dihitung
+    assert len(kata) == latih_mod.MAKS_TOKEN
+
+
+def test_contoh_demo_tanpa_nama_situs():
+    assert not any(posisi_situs(normalisasi(t), POLA) for t in demo.CONTOH)
+
+
+def test_demo_tanpa_model(tmp_path, monkeypatch):
+    monkeypatch.setattr(demo, "FOLDER_MODEL", tmp_path)
+    (tmp_path / "awal").mkdir()
+    (tmp_path / "awal" / "config.json").write_text("{}")
+    with pytest.raises(SystemExit, match="python latih.py akhir"):
+        demo.main()

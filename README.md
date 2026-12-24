@@ -6,7 +6,7 @@
 
 **Jawaban:** campuran. Pada situs yang belum pernah dilihat, IndoBERT masih menangkap 87,3% promosi yang menyebut situs, turun 11,1 poin dari 98,4%. Model ringan turun 50,9 poin, dari 94,9% ke 44,0%.
 
-**Imbalannya salah tuduh:** pada live chat dari sumber lain, IndoBERT menuduh rata-rata 4,2% obrolan biasa (0,15% sampai 11,7% tergantung data latihnya), model ringan 0,15%. Jadi sebagian keunggulannya datang dari lebih mudah menuduh. Kalau kedua model disetel agar menuduh sekitar 1% komentar biasa, selisih recall di situs baru menyusut dari 43,3 menjadi 15,1 poin (88,5% lawan 73,4%). Ini dihitung setelah hasilnya diketahui; putusannya tetap.
+**Imbalannya salah tuduh:** pada live chat dari sumber lain, IndoBERT menuduh rata-rata 4,2% obrolan biasa (0,15% sampai 11,7% tergantung data latihnya), model ringan 0,15%. Keduanya juga melewatkan banyak promosi di sana: dari 36, model ringan menangkap 2 dan IndoBERT 4 sampai 29. Sebagian keunggulan IndoBERT datang dari lebih mudah menuduh. Kalau kedua model disetel agar menuduh sekitar 1% komentar biasa, selisih recall di situs baru menyusut dari 43,3 menjadi 15,1 poin (88,5% lawan 73,4%). Ini dihitung setelah hasilnya diketahui; putusannya tetap.
 
 | Ukuran | Model ringan | IndoBERT |
 |---|---|---|

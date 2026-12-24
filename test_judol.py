@@ -8,6 +8,7 @@ import pytest
 
 import latih as latih_mod
 from latih import jalankan, latih_baseline, latih_indobert, samarkan
+from nilai import kecocokan_label, putusan, ringkas
 from siapkan_data import (
     JUMLAH_LIPATAN,
     baca_csv,
@@ -237,6 +238,16 @@ def test_pelatihan_terputus_diulang(proyek_kecil):
     assert jalankan("baseline", "acak", 0, latih_baseline).exists()
 
 
+def test_penulisan_prediksi_terputus(proyek_kecil, monkeypatch):
+    def putus(*a):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(latih_mod.os, "replace", putus)
+    with pytest.raises(KeyboardInterrupt):
+        jalankan("baseline", "acak", 0, latih_baseline)
+    assert not list(Path("hasil/prediksi").glob("*.csv"))
+
+
 def test_isi_berkas_prediksi(proyek_kecil):
     latih = pd.read_csv("data/latih.csv", keep_default_na=False)
     uji = latih[latih.lipatan_acak == 0]
@@ -288,3 +299,85 @@ def test_latih_indobert_model_kecil(tmp_path, monkeypatch):
     model = AutoModelForSequenceClassification.from_pretrained(simpan).eval()
     ulang = latih_mod.peluang(model, AutoTokenizer.from_pretrained(simpan), uji["campur"])
     assert ulang == pytest.approx(skor["campur"], abs=1e-5)
+
+
+def test_putusan():
+    assert [putusan(x) for x in (4.9, 5, 15, 15.1)] == ["pola", "campuran", "campuran", "nama"]
+    # 0.90 - 0.75 dalam poin adalah 15.000000000000002
+    assert putusan((0.90 - 0.75) * 100) == "campuran"
+
+
+def test_label_manual_tidak_sah(tmp_path):
+    f = tmp_path / "cek.csv"
+    f.write_text("id,teks,label_manual\n7,halo,\n")
+    with pytest.raises(ValueError, match="7"):
+        kecocokan_label(f)
+
+
+def test_kecocokan_label(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    Path("data").mkdir()
+    Path("data/latih.csv").write_text("id,teks,label\n1,nan,1\n2,halo,0\n", encoding="utf-8")
+    cek = Path("data/cek_label.csv")
+    cek.write_text("id,teks,label_manual\n1,nan, 1 \n2,halo,1\n", encoding="utf-8")
+    assert kecocokan_label(cek) == 0.5
+    for isi in ("3,halo,0", "2,halo bang,0"):
+        cek.write_text(f"id,teks,label_manual\n{isi}\n", encoding="utf-8")
+        with pytest.raises(ValueError, match=isi[0]):
+            kecocokan_label(cek)
+
+
+@pytest.fixture
+def proyek_nilai(tmp_path, monkeypatch):
+    """Satu baris promo bersitus per lipatan (id 0-4), angka ukurannya bisa dihitung tangan."""
+    shutil.copy("situs.csv", tmp_path)
+    monkeypatch.chdir(tmp_path)
+    Path("hasil/prediksi").mkdir(parents=True)
+    Path("data").mkdir()
+    baris = [  # id, teks, label, situs, lipatan
+        (0, "main alexis17 yuk", 1, "alexis17", 0),
+        (1, "main sgi88 yuk", 1, "sgi88", 1),  # sekalimat dengan id 0
+        (2, "daftar dora77", 1, "dora77", 2),  # kalimat baru
+        (3, "gas alexis17", 1, "alexis17", 3),  # sekalimat dengan id 8, bukan promosi
+        (4, "wd lancar weton88", 1, "weton88", 4),  # kalimat baru
+        (5, "promo tanpa nama", 1, "", 0),
+        (8, "gas", 0, "", 0),
+    ] + [(10 + k, f"halo {k}", 0, "", k) for k in range(1, 5)]
+    data = pd.DataFrame(baris, columns=["id", "teks", "label", "situs", "k"])
+    data = data.assign(lipatan_acak=data.k, lipatan_video=data.k, lipatan_situs=data.k)
+    data.to_csv("data/latih.csv", index=False)
+    tertangkap = {"acak": {0, 1, 2, 3, 4}, "video": set(), "situs": {0, 1, 2}}
+    for ujian, kena in tertangkap.items():
+        for k in range(5):
+            hasil = [("uji", r.id, r.label, 0.5 if r.id in kena else 0.49) for r in data[data.k == k].itertuples()]
+            if ujian == "acak":
+                hasil += [("jogja", 1, 0, 0.9 if k == 0 else 0.1), ("jogja", 2, 1, 0.9 if k < 3 else 0.1)]
+                hasil += [(s, k, 1, 0.1 if s == "angka" and k < 2 else 0.9) for s in ("polos", "angka", "spasi", "mirip")]
+            pd.DataFrame(hasil, columns=["set", "id", "label", "skor"]).to_csv(
+                f"hasil/prediksi/baseline_{ujian}_{k}.csv", index=False
+            )
+
+
+def test_ringkas(proyek_nilai):
+    tabel = ringkas()
+    nilai = tabel.set_index(["ujian", "ukuran"]).nilai
+    assert nilai["acak", "recall_bersitus"] == 1
+    assert nilai["situs", "recall_bersitus"] == pytest.approx(3 / 5)
+    assert nilai["situs", "turun_situs"] == pytest.approx(40)
+    assert nilai["situs", "recall_bersitus_kalimat_baru"] == pytest.approx(1 / 2)
+    assert nilai["situs", "jumlah_kalimat_baru"] == 2
+    assert nilai["jogja", "salah_tuduh"] == pytest.approx(1 / 5)
+    assert (nilai["jogja", "jogja_promo_tertangkap"], nilai["jogja", "jogja_promo_total"]) == (3, 5)
+    assert nilai["penyamaran", "turun_angka"] == pytest.approx(40)
+    assert nilai["penyamaran", "turun_spasi"] == 0
+    # recall per lipatan uji acak: 0.5, 1, 1, 1, 1
+    acak = tabel[(tabel.ujian == "acak") & (tabel.ukuran == "recall")].iloc[0]
+    assert (acak.nilai, acak.simpangan) == (pytest.approx(0.9), pytest.approx(0.05**0.5))
+    assert tabel.nilai.notna().all()
+    assert pd.read_csv("hasil/ringkasan.csv").columns.tolist() == ["model", "ujian", "ukuran", "nilai", "simpangan"]
+
+
+def test_ringkas_menolak_lipatan_yang_kurang(proyek_nilai):
+    Path("hasil/prediksi/baseline_situs_3.csv").unlink()
+    with pytest.raises(ValueError, match="baseline_situs_3"):
+        ringkas()
